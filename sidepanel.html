@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ClawNano2</title>
+  <link rel="stylesheet" href="styles/popup.css">
+  <style>
+    body {
+      width: 100%;
+      min-width: 320px;
+      min-height: 100vh;
+      margin: 0;
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <!-- Header -->
+    <header class="header">
+      <div class="header-left">
+        <span class="logo">🎯</span>
+        <h1>ClawNano2</h1>
+      </div>
+      <div class="header-right">
+        <button id="btn-capture" class="btn-capture" title="Toggle Capture">
+          <span class="capture-dot"></span>
+          <span id="capture-label">OFF</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Buffer hint -->
+    <div id="buffer-hint" class="buffer-hint" style="display:none;">
+      <span id="buffer-count">0</span> requests buffered — click REC to capture them
+    </div>
+
+    <!-- Tabs -->
+    <nav class="tabs">
+      <button class="tab active" data-tab="requests">
+        Requests <span id="req-count" class="badge">0</span>
+      </button>
+      <button class="tab" data-tab="filters">Filters</button>
+      <button class="tab" data-tab="replay">Replay</button>
+    </nav>
+
+    <!-- Requests Tab -->
+    <div id="tab-requests" class="tab-content active">
+      <div class="toolbar">
+        <select id="filter-view">
+          <option value="matched">Matched only</option>
+          <option value="all">All requests</option>
+          <option value="unmatched">Unmatched</option>
+        </select>
+        <button id="btn-clear" class="btn-sm btn-danger" title="Clear all">🗑️ Clear</button>
+      </div>
+      <div id="request-list" class="request-list">
+        <div class="empty-state">
+          <p>No requests captured yet.</p>
+          <p class="muted">Click <strong>● REC</strong> to start — buffered requests from current page will be flushed instantly.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Filters Tab -->
+    <div id="tab-filters" class="tab-content">
+      <div class="toolbar">
+        <button id="btn-add-rule" class="btn-sm btn-primary">+ Add Rule</button>
+        <button id="btn-reset-filters" class="btn-sm">Reset Defaults</button>
+      </div>
+      <div id="filter-list" class="filter-list"></div>
+    </div>
+
+    <!-- Replay Tab -->
+    <div id="tab-replay" class="tab-content">
+      <div id="replay-editor" class="replay-editor">
+        <p class="muted">Select a captured request to edit &amp; replay.</p>
+      </div>
+      <div id="replay-results" class="replay-results"></div>
+    </div>
+  </div>
+
+  <script src="dist/popup.js" type="module"></script>
+</body>
+</html>

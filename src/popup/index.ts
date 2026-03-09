@@ -1,5 +1,5 @@
 /**
- * Popup script — UI for captured requests, filters, and replay.
+ * Popup/Sidepanel script — UI for captured requests, filters, and replay.
  */
 
 import { 
@@ -10,6 +10,12 @@ import {
   DEFAULT_FILTER_RULES, 
   generateId 
 } from '../shared/types';
+
+// ─── Detect sidepanel context ────────────────────────────────
+// Add class so CSS can apply full-height layout
+if (window.location.pathname.includes('sidepanel')) {
+  document.body.classList.add('sidepanel');
+}
 
 // ─── DOM References ──────────────────────────────────────────
 

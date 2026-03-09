@@ -17,6 +17,7 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 body {
+  /* Popup default: fixed width */
   width: 480px;
   min-height: 520px;
   max-height: 600px;
@@ -25,6 +26,24 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   font-size: 13px;
   overflow-y: auto;
+}
+
+/* Sidepanel: full height, fluid width */
+body.sidepanel {
+  width: 100%;
+  min-width: 320px;
+  min-height: 100vh;
+  max-height: none;
+}
+
+/* ─── Buffer hint ────────────────────────── */
+.buffer-hint {
+  background: rgba(99, 102, 241, 0.12);
+  border-bottom: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: 11px;
+  padding: 6px 16px;
+  text-align: center;
 }
 
 /* ─── Header ─────────────────────────────── */

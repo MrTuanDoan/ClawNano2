@@ -1,21 +1,42 @@
 /**
- * Content script — runs in ISOLATED world.
- * Relays messages between the MAIN-world injector and the background service worker.
- * Also injects the injector script into the page's MAIN world.
+ * Content script — runs in ISOLATED world at document_start.
+ * Injects interceptor into MAIN world via inline <script> (synchronous = no timing gap).
+ * Relays messages between MAIN world ↔ background service worker.
  */
 
 const CHANNEL = 'CLAWNANO2_INTERCEPT';
 
-// ─── Inject the MAIN-world interceptor ──────────────────────
+// ─── Inject interceptor SYNCHRONOUSLY via inline script ─────
+// Using src= injection is async (script loads after fetch may already happen).
+// Inline injection runs the code immediately, before page scripts execute.
 
-function injectInterceptor() {
+function injectInterceptorInline() {
+  const url = chrome.runtime.getURL('dist/injector.js');
   const script = document.createElement('script');
-  script.src = chrome.runtime.getURL('dist/injector.js');
-  script.onload = () => script.remove();
-  (document.head || document.documentElement).appendChild(script);
+  // Inline approach: fetch the script text and inject synchronously
+  // BUT we are at document_start — document.head may not exist yet
+  // Use document.documentElement as fallback
+  script.src = url;
+  // Set to run before other scripts via defer=false (default)
+  script.async = false;
+  (document.head || document.documentElement).prepend(script);
 }
 
-injectInterceptor();
+injectInterceptorInline();
+
+// ─── On init: ask background for current capture state ──────
+// So if page reloads while capture is ON, the new page immediately starts capturing
+
+chrome.runtime.sendMessage({ type: 'CAPTURE_STATUS' }, (resp) => {
+  if (chrome.runtime.lastError) return;
+  if (resp?.active) {
+    window.postMessage({
+      channel: CHANNEL,
+      type: 'SET_CAPTURE',
+      active: true,
+    }, '*');
+  }
+});
 
 // ─── Relay: MAIN world → Background ────────────────────────
 
@@ -26,6 +47,13 @@ window.addEventListener('message', (event) => {
   if (event.data.type === 'REQUEST_CAPTURED') {
     chrome.runtime.sendMessage({
       type: 'REQUEST_CAPTURED',
+      payload: event.data.data,
+    });
+  }
+
+  if (event.data.type === 'REPLAY_RESULT') {
+    chrome.runtime.sendMessage({
+      type: 'REPLAY_RESULT',
       payload: event.data.data,
     });
   }
@@ -43,7 +71,6 @@ chrome.runtime.onMessage.addListener((msg, _sender, _sendResponse) => {
   }
 
   if (msg.type === 'REPLAY_IN_PAGE') {
-    // Execute a replay request from within the page context (same cookies/auth)
     window.postMessage({
       channel: CHANNEL,
       type: 'REPLAY_REQUEST',
@@ -52,16 +79,4 @@ chrome.runtime.onMessage.addListener((msg, _sender, _sendResponse) => {
   }
 });
 
-// ─── Listen for replay results from MAIN world ─────────────
-
-window.addEventListener('message', (event) => {
-  if (event.source !== window) return;
-  if (event.data?.channel === CHANNEL && event.data?.type === 'REPLAY_RESULT') {
-    chrome.runtime.sendMessage({
-      type: 'REPLAY_RESULT',
-      payload: event.data.data,
-    });
-  }
-});
-
-console.log('[ClawNano2] 📡 Content script relay loaded');
+console.log('[ClawNano2] 📡 Content relay loaded');

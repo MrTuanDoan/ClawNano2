@@ -7,8 +7,7 @@
 
 import { 
   CapturedRequest, 
-  FilterRule, 
-  FilterProfile,
+  FilterRule,
   ExtMessage, 
   ReplayResult,
   STORAGE_KEYS, 
@@ -290,3 +289,14 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
 });
 
 console.log('[ClawNano2] 🧠 Background service worker loaded');
+
+// ─── Open SidePanel on toolbar icon click ───────────────────
+// This replaces the popup — clicking the icon opens the side panel
+
+chrome.action.onClicked.addListener((tab) => {
+  if (tab.id) {
+    (chrome.sidePanel as any).open({ tabId: tab.id }).catch((e: any) => {
+      console.error('[ClawNano2] sidePanel.open failed:', e);
+    });
+  }
+});
