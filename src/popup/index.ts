@@ -432,13 +432,24 @@ function showReplayEditor(requestId: string) {
   document.querySelector('[data-tab="replay"]')!.classList.add('active');
   document.getElementById('tab-replay')!.classList.add('active');
 
-  const bodyStr    = typeof req.body === 'object' ? JSON.stringify(req.body, null, 2) : (req.body ?? '');
+  // Prefer bodyRaw (original string) over parsed body object
+  let bodyStr = '';
+  if (req.bodyRaw) {
+    bodyStr = req.bodyRaw;
+  } else if (req.body !== null && req.body !== undefined) {
+    bodyStr = typeof req.body === 'object' ? JSON.stringify(req.body, null, 2) : String(req.body);
+  }
+
   const headersStr = JSON.stringify(req.headers, null, 2);
+  const bodyEmpty = !bodyStr || bodyStr === 'null';
+  const bodyWarn = bodyEmpty
+    ? `<div class="replay-warn">⚠️ Request body was not captured (may have been a stream). Paste the correct body below.</div>`
+    : '';
 
   replayEditor.innerHTML = `
-    <h3 style="font-size:13px;margin-bottom:8px;">Edit & Replay</h3>
+    <h3 style="font-size:13px;margin-bottom:8px;">✏️ Edit &amp; Replay</h3>
     <div class="detail-section">
-      <h4>Method & URL</h4>
+      <h4>Method &amp; URL</h4>
       <div style="display:flex;gap:8px;margin-bottom:8px;">
         <select id="replay-method" style="width:80px;">
           ${['GET','POST','PUT','PATCH','DELETE'].map(m =>
@@ -449,19 +460,29 @@ function showReplayEditor(requestId: string) {
       </div>
     </div>
     <div class="detail-section">
-      <h4>Headers (JSON)</h4>
-      <textarea id="replay-headers" rows="4">${escHtml(headersStr)}</textarea>
+      <h4>Request Headers (JSON)</h4>
+      <textarea id="replay-headers" rows="3">${escHtml(headersStr)}</textarea>
     </div>
     <div class="detail-section">
-      <h4>Body (JSON)</h4>
-      <textarea id="replay-body" rows="8">${escHtml(bodyStr)}</textarea>
+      <h4>Request Body (JSON) ${bodyEmpty ? '⚠️' : '✅'}</h4>
+      ${bodyWarn}
+      <textarea id="replay-body" rows="10" placeholder='{"jobs": [{"prompt": "your prompt", "duration": 5, "projectId": "..."}]}'>${escHtml(bodyStr)}</textarea>
     </div>
-    <div style="display:flex;gap:8px;margin-top:8px;">
-      <button id="btn-send-replay" class="btn-sm btn-primary" style="padding:8px 20px;">▶ Send Edited Request</button>
+    <div style="display:flex;gap:8px;margin-top:8px;align-items:center;">
+      <button id="btn-send-replay" class="btn-sm btn-primary" style="padding:8px 20px;">▶ Send Replay</button>
       <button id="btn-cancel-replay" class="btn-sm">Cancel</button>
+      <span id="replay-status" class="muted" style="font-size:11px;"></span>
     </div>
     <div class="detail-section" style="margin-top:12px;">
-      <h4>Original Response (reference)</h4>
+      <h4>📥 Response (after replay)</h4>
+      <pre id="replay-response-box" style="max-height:200px;min-height:40px;" class="muted">Waiting...</pre>
+    </div>
+    <div class="detail-section" style="margin-top:8px;">
+      <h4>🔍 Original Request Body (captured)</h4>
+      <pre style="max-height:120px;opacity:0.5;">${escHtml(bodyStr || '[empty — not captured]')}</pre>
+    </div>
+    <div class="detail-section" style="margin-top:4px;">
+      <h4>📬 Original Response (reference)</h4>
       <pre style="max-height:150px;">${req.response
         ? escHtml(typeof req.response.body === 'object'
             ? JSON.stringify(req.response.body, null, 2)
@@ -469,25 +490,61 @@ function showReplayEditor(requestId: string) {
         : 'N/A'}</pre>
     </div>`;
 
+  const statusEl = document.getElementById('replay-status')!;
+  const responseBox = document.getElementById('replay-response-box')!;
+
   document.getElementById('btn-send-replay')!.addEventListener('click', async () => {
     const url    = (document.getElementById('replay-url') as HTMLInputElement).value;
     const method = (document.getElementById('replay-method') as HTMLSelectElement).value;
     let headers: Record<string,string> = {};
     let body: any = null;
-    try { headers = JSON.parse((document.getElementById('replay-headers') as HTMLTextAreaElement).value); } catch {}
+
     try {
-      const t = (document.getElementById('replay-body') as HTMLTextAreaElement).value;
-      body = t ? JSON.parse(t) : null;
+      headers = JSON.parse((document.getElementById('replay-headers') as HTMLTextAreaElement).value);
     } catch {
-      body = (document.getElementById('replay-body') as HTMLTextAreaElement).value;
+      statusEl.textContent = '⚠️ Headers JSON invalid — check format';
+      return;
     }
+
+    const bodyText = (document.getElementById('replay-body') as HTMLTextAreaElement).value.trim();
+    if (bodyText) {
+      try {
+        body = JSON.parse(bodyText);
+      } catch {
+        // Not JSON — send as raw string
+        body = bodyText;
+      }
+    }
+
+    statusEl.textContent = '⏳ Sending...';
+    responseBox.textContent = 'Waiting...';
+    responseBox.className = 'muted';
+
     await chrome.runtime.sendMessage({
       type: 'EDIT_AND_REPLAY',
       payload: { sourceId: requestId, overrides: { url, method, headers, body } },
     });
   });
 
+  // Listen for replay result inline
+  const replayListener = (msg: ExtMessage) => {
+    if (msg.type === 'REPLAY_RESULT' && msg.payload?.sourceId === requestId) {
+      const result = msg.payload as ReplayResult;
+      statusEl.textContent = result.success ? `✅ ${result.response?.status} ${result.response?.statusText}` : `❌ Error`;
+      const bodyOut = result.response?.body
+        ? (typeof result.response.body === 'object' ? JSON.stringify(result.response.body, null, 2) : String(result.response.body))
+        : (result.error ?? 'No response');
+      responseBox.textContent = bodyOut;
+      responseBox.className = result.success ? '' : 'replay-error-text';
+      // Also push to results log
+      renderReplayResult(result);
+      chrome.runtime.onMessage.removeListener(replayListener);
+    }
+  };
+  chrome.runtime.onMessage.addListener(replayListener);
+
   document.getElementById('btn-cancel-replay')!.addEventListener('click', () => {
+    chrome.runtime.onMessage.removeListener(replayListener);
     replayEditor.innerHTML = '<p class="muted">Select a captured request to edit &amp; replay.</p>';
     document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
     document.querySelectorAll('.tab-content').forEach(tc => tc.classList.remove('active'));

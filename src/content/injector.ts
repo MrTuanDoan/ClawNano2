@@ -143,10 +143,32 @@ window.fetch = async function (input: RequestInfo | URL, init?: RequestInit): Pr
 
   const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
   const headers = extractHeaders(init?.headers ?? (input instanceof Request ? (input as Request).headers : undefined));
-  const { body, bodyRaw } = parseBody(init?.body);
   const contentType = headers['content-type'] ?? headers['Content-Type'] ?? '';
 
-  // Fire original
+  // ⚠️ Read body BEFORE firing the request — streams can only be read once.
+  // If body is a ReadableStream or Request body, clone it first.
+  let body: any = null;
+  let bodyRaw: string | undefined;
+  try {
+    const rawBody = init?.body ?? (input instanceof Request ? (input as Request).body : undefined);
+    if (rawBody instanceof ReadableStream) {
+      // Clone via Response wrapper trick
+      const cloned = new Response(rawBody);
+      const text = await cloned.text();
+      bodyRaw = text;
+      try { body = JSON.parse(text); } catch { body = text; }
+      // Re-attach to init so _fetch still gets the body
+      if (init) {
+        (init as any).body = body !== null ? (typeof body === 'object' ? JSON.stringify(body) : String(body)) : undefined;
+      }
+    } else {
+      ({ body, bodyRaw } = parseBody(rawBody));
+    }
+  } catch {
+    ({ body, bodyRaw } = parseBody(init?.body));
+  }
+
+  // Fire original request
   const response = await _fetch(input, init);
   const duration = Math.round(performance.now() - start);
 

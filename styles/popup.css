@@ -345,7 +345,7 @@ input[type="text"]:focus {
 }
 .replay-editor textarea {
   width: 100%;
-  min-height: 120px;
+  min-height: 80px;
   padding: 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -358,6 +358,18 @@ input[type="text"]:focus {
 .replay-editor textarea:focus {
   outline: none;
   border-color: var(--accent);
+}
+.replay-warn {
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  color: var(--warning);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+.replay-error-text {
+  color: var(--danger);
 }
 
 .replay-results {
