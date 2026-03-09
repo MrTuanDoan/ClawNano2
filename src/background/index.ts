@@ -36,9 +36,25 @@ async function init() {
   }
   if (stored[STORAGE_KEYS.FILTERS]) {
     filterRules = stored[STORAGE_KEYS.FILTERS];
+    // Migrate old rules that don't have 'action' field
+    let migrated = false;
+    for (const rule of filterRules) {
+      if (!rule.action) {
+        rule.action = rule.name.toLowerCase().startsWith('skip') ? 'exclude' : 'include';
+        migrated = true;
+      }
+    }
+    if (migrated) saveFilters();
   }
   if (stored[STORAGE_KEYS.CAPTURE_ACTIVE] !== undefined) {
     captureActive = stored[STORAGE_KEYS.CAPTURE_ACTIVE];
+  }
+  // Restore badge state
+  if (captureActive) {
+    chrome.action.setBadgeText({ text: '●' });
+    chrome.action.setBadgeBackgroundColor({ color: '#ef4444' });
+    // Broadcast to tabs so injectors start sending
+    broadcastCaptureState();
   }
   console.log(`[ClawNano2] BG init — ${requests.length} stored requests, capture: ${captureActive}`);
 }

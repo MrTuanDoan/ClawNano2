@@ -100,15 +100,18 @@ function buildCaptured(data: {
   body: any; bodyRaw?: string; contentType: string;
   response?: any;
 }) {
-  let origin = '';
-  let domain = '';
+  let origin = window.location.origin;
+  let domain = window.location.hostname;
   let path = '';
   try {
-    const u = new URL(data.url);
+    // Handle both absolute and relative URLs
+    const u = new URL(data.url, window.location.href);
     origin = u.origin;
     domain = u.hostname;
     path = u.pathname;
-  } catch { /* relative URL */ }
+  } catch {
+    path = data.url; // fallback: treat raw url as path
+  }
 
   return {
     url: data.url,

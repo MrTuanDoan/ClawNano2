@@ -52,7 +52,10 @@
           <option value="all">All requests</option>
           <option value="unmatched">Unmatched</option>
         </select>
-        <button id="btn-clear" class="btn-sm btn-danger" title="Clear all">🗑️ Clear</button>
+        <div style="display:flex;gap:4px;">
+          <button id="btn-export" class="btn-sm" title="Export matched requests as JSON">📤 Export</button>
+          <button id="btn-clear" class="btn-sm btn-danger" title="Clear all">🗑️ Clear</button>
+        </div>
       </div>
       <div id="request-list" class="request-list">
         <div class="empty-state">

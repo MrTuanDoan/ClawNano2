@@ -88,33 +88,50 @@ export function buildExcludeRule(req: CapturedRequest): {
   suggestedRule: Partial<import('./types').FilterRule>;
   suggestions: Array<{ label: string; field: import('./types').FilterRule['field']; matchType: import('./types').FilterRule['matchType']; value: string }>;
 } {
-  const path = req.path || new URL(req.url).pathname;
+  let path = req.path || '';
+  if (!path) {
+    try { path = new URL(req.url).pathname; } catch { path = req.url; }
+  }
   const suggestions = [];
 
-  // Suggestion 1: URL path starts with
-  const pathStart = path.replace(/\/[^/]*$/, '') || path; // strip last segment for broader match
-  suggestions.push({
-    label: `URL starts with "${pathStart}"`,
-    field: 'url' as const,
-    matchType: 'startsWith' as const,
-    value: pathStart,
-  });
+  // Suggestion 1: URL path prefix (strip last segment for broader match)
+  const pathPrefix = path.replace(/\/[^/]*$/, '') || path;
+  if (pathPrefix && pathPrefix !== '/') {
+    suggestions.push({
+      label: `URL contains "${pathPrefix}"`,
+      field: 'url' as const,
+      matchType: 'contains' as const,
+      value: pathPrefix,
+    });
+  }
 
   // Suggestion 2: Exact path
   suggestions.push({
-    label: `URL path = "${path}"`,
+    label: `URL contains "${path}"`,
     field: 'url' as const,
     matchType: 'contains' as const,
     value: path,
   });
 
   // Suggestion 3: Domain-level exclude
-  suggestions.push({
-    label: `Domain "${req.domain}"`,
-    field: 'url' as const,
-    matchType: 'contains' as const,
-    value: req.domain,
-  });
+  if (req.domain) {
+    suggestions.push({
+      label: `All from domain "${req.domain}"`,
+      field: 'url' as const,
+      matchType: 'contains' as const,
+      value: req.domain,
+    });
+  }
+
+  // Fallback if no suggestions yet
+  if (suggestions.length === 0) {
+    suggestions.push({
+      label: `URL contains "${req.url}"`,
+      field: 'url' as const,
+      matchType: 'contains' as const,
+      value: req.url,
+    });
+  }
 
   const best = suggestions[0];
   return {
@@ -123,7 +140,7 @@ export function buildExcludeRule(req: CapturedRequest): {
       field: best.field,
       matchType: best.matchType,
       value: best.value,
-      name: `Skip ${path}`,
+      name: `Skip ${path || req.url}`,
       enabled: true,
     },
     suggestions,

@@ -23,6 +23,7 @@ const captureLabel     = document.getElementById('capture-label')!;
 const reqCount         = document.getElementById('req-count')!;
 const filterView       = document.getElementById('filter-view') as HTMLSelectElement;
 const btnClear         = document.getElementById('btn-clear')!;
+const btnExport        = document.getElementById('btn-export');
 const requestList      = document.getElementById('request-list')!;
 const filterListEl     = document.getElementById('filter-list')!;
 const btnAddRule       = document.getElementById('btn-add-rule')!;
@@ -68,14 +69,23 @@ document.querySelectorAll('.tab').forEach(tab => {
 
 // ─── Initialize ───────────────────────────────────────────────
 async function init() {
-  const resp = await chrome.runtime.sendMessage({ type: 'GET_REQUESTS', payload: { filter: filterView.value } });
-  requests = resp.requests || [];
-  captureActive = resp.captureActive || false;
+  try {
+    const resp = await chrome.runtime.sendMessage({ type: 'GET_REQUESTS', payload: { filter: filterView.value } });
+    requests = resp?.requests || [];
+    captureActive = resp?.captureActive || false;
+  } catch {
+    requests = [];
+    captureActive = false;
+  }
   updateCaptureButton();
   renderRequests();
 
-  const fResp = await chrome.runtime.sendMessage({ type: 'GET_FILTERS' });
-  filters = fResp.filters || DEFAULT_FILTER_RULES;
+  try {
+    const fResp = await chrome.runtime.sendMessage({ type: 'GET_FILTERS' });
+    filters = fResp?.filters || DEFAULT_FILTER_RULES;
+  } catch {
+    filters = DEFAULT_FILTER_RULES.map(r => ({ ...r }));
+  }
   renderFilters();
 }
 init();
@@ -107,8 +117,9 @@ chrome.runtime.onMessage.addListener((msg: ExtMessage) => {
   if (msg.type === 'FILTERS_UPDATED') {
     filters = msg.payload.filters;
     // Re-fetch requests (background already re-evaluated them)
-    chrome.runtime.sendMessage({ type: 'GET_REQUESTS', payload: { filter: filterView.value } }).then(resp => {
-      requests = resp.requests || [];
+    chrome.runtime.sendMessage({ type: 'GET_REQUESTS', payload: { filter: filterView.value } }, (resp) => {
+      if (chrome.runtime.lastError) return;
+      requests = resp?.requests || [];
       renderRequests();
       renderFilters();
     });
@@ -129,6 +140,25 @@ btnClear.addEventListener('click', async () => {
     requests = [];
     renderRequests();
   }
+});
+
+// ─── Export ───────────────────────────────────────────────────
+btnExport?.addEventListener('click', async () => {
+  const resp = await chrome.runtime.sendMessage({ type: 'EXPORT_REQUESTS' });
+  const data = resp?.requests || [];
+  if (data.length === 0) {
+    showToast('No matched/starred requests to export');
+    return;
+  }
+  const json = JSON.stringify(data, null, 2);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `clawnano2-export-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast(`📤 Exported ${data.length} requests`);
 });
 
 // ─── Render Requests ──────────────────────────────────────────
