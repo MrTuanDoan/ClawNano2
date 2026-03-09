@@ -41,6 +41,8 @@ export interface FilterRule {
   id: string;
   enabled: boolean;
   name: string;
+  /** 'include' = must match to be shown | 'exclude' = hide if matched */
+  action: 'include' | 'exclude';
   field: 'url' | 'method' | 'body' | 'header' | 'contentType';
   matchType: FilterMatchType;
   value: string;
@@ -67,6 +69,8 @@ export type MessageType =
   | 'CLEAR_REQUESTS'
   | 'GET_FILTERS'
   | 'SAVE_FILTERS'
+  | 'ADD_EXCLUDE_RULE'
+  | 'FILTERS_UPDATED'
   | 'DELETE_REQUEST'
   | 'STAR_REQUEST'
   | 'REPLAY_REQUEST'
@@ -118,6 +122,7 @@ export const DEFAULT_FILTER_RULES: FilterRule[] = [
     id: 'rule_post_only',
     enabled: true,
     name: 'POST requests only',
+    action: 'include',
     field: 'method',
     matchType: 'exact',
     value: 'POST',
@@ -126,6 +131,7 @@ export const DEFAULT_FILTER_RULES: FilterRule[] = [
     id: 'rule_json_body',
     enabled: true,
     name: 'JSON content type',
+    action: 'include',
     field: 'contentType',
     matchType: 'contains',
     value: 'application/json',
@@ -134,6 +140,7 @@ export const DEFAULT_FILTER_RULES: FilterRule[] = [
     id: 'rule_skip_analytics',
     enabled: true,
     name: 'Skip analytics/tracking',
+    action: 'exclude',
     field: 'url',
     matchType: 'regex',
     value: '(google-analytics|analytics|doubleclick|facebook\\.com/tr|hotjar|segment\\.io|mixpanel|amplitude)',

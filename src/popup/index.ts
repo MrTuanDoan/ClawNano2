@@ -2,114 +2,127 @@
  * Popup/Sidepanel script — UI for captured requests, filters, and replay.
  */
 
-import { 
-  CapturedRequest, 
-  FilterRule, 
-  ExtMessage, 
+import {
+  CapturedRequest,
+  FilterRule,
+  ExtMessage,
   ReplayResult,
-  DEFAULT_FILTER_RULES, 
-  generateId 
+  DEFAULT_FILTER_RULES,
+  generateId,
 } from '../shared/types';
+import { buildExcludeRule } from '../shared/filter-engine';
 
-// ─── Detect sidepanel context ────────────────────────────────
-// Add class so CSS can apply full-height layout
+// ─── Detect sidepanel context ─────────────────────────────────
 if (window.location.pathname.includes('sidepanel')) {
   document.body.classList.add('sidepanel');
 }
 
-// ─── DOM References ──────────────────────────────────────────
-
-const btnCapture = document.getElementById('btn-capture')!;
-const captureLabel = document.getElementById('capture-label')!;
-const reqCount = document.getElementById('req-count')!;
-const filterView = document.getElementById('filter-view') as HTMLSelectElement;
-const btnClear = document.getElementById('btn-clear')!;
-const requestList = document.getElementById('request-list')!;
-const filterList = document.getElementById('filter-list')!;
-const btnAddRule = document.getElementById('btn-add-rule')!;
-const btnResetFilters = document.getElementById('btn-reset-filters')!;
-const replayEditor = document.getElementById('replay-editor')!;
-const replayResults = document.getElementById('replay-results')!;
+// ─── DOM References ───────────────────────────────────────────
+const btnCapture       = document.getElementById('btn-capture')!;
+const captureLabel     = document.getElementById('capture-label')!;
+const reqCount         = document.getElementById('req-count')!;
+const filterView       = document.getElementById('filter-view') as HTMLSelectElement;
+const btnClear         = document.getElementById('btn-clear')!;
+const requestList      = document.getElementById('request-list')!;
+const filterListEl     = document.getElementById('filter-list')!;
+const btnAddRule       = document.getElementById('btn-add-rule')!;
+const btnResetFilters  = document.getElementById('btn-reset-filters')!;
+const replayEditor     = document.getElementById('replay-editor')!;
+const replayResults    = document.getElementById('replay-results')!;
 
 let requests: CapturedRequest[] = [];
 let filters: FilterRule[] = [];
 let captureActive = false;
 let selectedRequestId: string | null = null;
 
-// ─── Tabs ───────────────────────────────────────────────────
+// ─── Modal overlay (shared) ───────────────────────────────────
+let modalEl: HTMLDivElement | null = null;
 
+function showModal(html: string): HTMLDivElement {
+  if (modalEl) modalEl.remove();
+  modalEl = document.createElement('div');
+  modalEl.className = 'modal-overlay';
+  modalEl.innerHTML = `<div class="modal-box">${html}</div>`;
+  document.body.appendChild(modalEl);
+  // Click outside to close
+  modalEl.addEventListener('click', (e) => {
+    if (e.target === modalEl) closeModal();
+  });
+  return modalEl;
+}
+
+function closeModal() {
+  modalEl?.remove();
+  modalEl = null;
+}
+
+// ─── Tabs ─────────────────────────────────────────────────────
 document.querySelectorAll('.tab').forEach(tab => {
   tab.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
     document.querySelectorAll('.tab-content').forEach(tc => tc.classList.remove('active'));
     tab.classList.add('active');
-    const target = tab.getAttribute('data-tab')!;
-    document.getElementById(`tab-${target}`)!.classList.add('active');
+    document.getElementById(`tab-${tab.getAttribute('data-tab')}`)!.classList.add('active');
   });
 });
 
-// ─── Initialize ─────────────────────────────────────────────
-
+// ─── Initialize ───────────────────────────────────────────────
 async function init() {
-  // Get current state
   const resp = await chrome.runtime.sendMessage({ type: 'GET_REQUESTS', payload: { filter: filterView.value } });
   requests = resp.requests || [];
   captureActive = resp.captureActive || false;
   updateCaptureButton();
   renderRequests();
 
-  // Get filters
   const fResp = await chrome.runtime.sendMessage({ type: 'GET_FILTERS' });
   filters = fResp.filters || DEFAULT_FILTER_RULES;
   renderFilters();
 }
-
 init();
 
-// ─── Capture Toggle ─────────────────────────────────────────
-
+// ─── Capture toggle ───────────────────────────────────────────
 btnCapture.addEventListener('click', async () => {
-  const resp = await chrome.runtime.sendMessage({ 
-    type: 'TOGGLE_CAPTURE', 
-    payload: { active: !captureActive } 
+  const resp = await chrome.runtime.sendMessage({
+    type: 'TOGGLE_CAPTURE',
+    payload: { active: !captureActive },
   });
   captureActive = resp.active;
   updateCaptureButton();
 });
 
 function updateCaptureButton() {
-  if (captureActive) {
-    btnCapture.classList.add('active');
-    captureLabel.textContent = 'REC';
-  } else {
-    btnCapture.classList.remove('active');
-    captureLabel.textContent = 'OFF';
-  }
+  btnCapture.classList.toggle('active', captureActive);
+  captureLabel.textContent = captureActive ? 'REC' : 'OFF';
 }
 
-// ─── Listen for new requests ────────────────────────────────
-
+// ─── Background messages ──────────────────────────────────────
 chrome.runtime.onMessage.addListener((msg: ExtMessage) => {
   if (msg.type === 'REQUEST_CAPTURED') {
-    const req = msg.payload as CapturedRequest;
-    requests.push(req);
+    requests.push(msg.payload as CapturedRequest);
     renderRequests();
   }
   if (msg.type === 'REPLAY_RESULT') {
     renderReplayResult(msg.payload as ReplayResult);
   }
+  if (msg.type === 'FILTERS_UPDATED') {
+    filters = msg.payload.filters;
+    // Re-fetch requests (background already re-evaluated them)
+    chrome.runtime.sendMessage({ type: 'GET_REQUESTS', payload: { filter: filterView.value } }).then(resp => {
+      requests = resp.requests || [];
+      renderRequests();
+      renderFilters();
+    });
+  }
 });
 
-// ─── Filter view change ─────────────────────────────────────
-
+// ─── Filter view change ───────────────────────────────────────
 filterView.addEventListener('change', async () => {
   const resp = await chrome.runtime.sendMessage({ type: 'GET_REQUESTS', payload: { filter: filterView.value } });
   requests = resp.requests || [];
   renderRequests();
 });
 
-// ─── Clear ──────────────────────────────────────────────────
-
+// ─── Clear ────────────────────────────────────────────────────
 btnClear.addEventListener('click', async () => {
   if (confirm('Clear all captured requests?')) {
     await chrome.runtime.sendMessage({ type: 'CLEAR_REQUESTS' });
@@ -118,12 +131,11 @@ btnClear.addEventListener('click', async () => {
   }
 });
 
-// ─── Render Requests ────────────────────────────────────────
-
+// ─── Render Requests ──────────────────────────────────────────
 function renderRequests() {
   const view = filterView.value;
   let filtered = requests;
-  if (view === 'matched') filtered = requests.filter(r => r.matched);
+  if (view === 'matched')   filtered = requests.filter(r => r.matched);
   if (view === 'unmatched') filtered = requests.filter(r => !r.matched);
 
   reqCount.textContent = String(filtered.length);
@@ -132,21 +144,20 @@ function renderRequests() {
     requestList.innerHTML = `
       <div class="empty-state">
         <p>No requests captured yet.</p>
-        <p class="muted">Click <strong>● REC</strong> to start capturing, then use the target website.</p>
+        <p class="muted">Click <strong>● REC</strong> to start — buffered requests from current page flush instantly.</p>
       </div>`;
     return;
   }
 
-  // Newest first
-  const sorted = [...filtered].reverse();
+  const sorted = [...filtered].reverse(); // newest first
 
   requestList.innerHTML = sorted.map(req => {
     const statusClass = req.response && req.response.status >= 400 ? 'error' : '';
-    const matchClass = req.starred ? 'starred' : (req.matched ? 'matched' : '');
+    const borderClass = req.starred ? 'starred' : (req.matched ? 'matched' : '');
     const expandedClass = selectedRequestId === req.id ? 'expanded' : '';
-    
+
     return `
-      <div class="request-item ${matchClass} ${expandedClass}" data-id="${req.id}">
+      <div class="request-item ${borderClass} ${expandedClass}" data-id="${req.id}">
         <div class="req-header">
           <span class="req-method ${req.method.toLowerCase()}">${req.method}</span>
           <span class="req-url" title="${escHtml(req.url)}">${truncateUrl(req.url)}</span>
@@ -155,15 +166,16 @@ function renderRequests() {
         </div>
         <div class="req-meta">
           <span>${req.domain}</span>
-          <span>${req.path}</span>
+          <span class="req-path">${req.path}</span>
           ${req.matchedRule ? `<span class="req-rule">${escHtml(req.matchedRule)}</span>` : ''}
           <span>${new Date(req.timestamp).toLocaleTimeString()}</span>
         </div>
         <div class="req-actions">
-          <button class="btn-star" data-id="${req.id}">${req.starred ? '★' : '☆'}</button>
-          <button class="btn-replay" data-id="${req.id}">▶ Replay</button>
-          <button class="btn-edit-replay" data-id="${req.id}">✏️ Edit & Replay</button>
-          <button class="btn-delete" data-id="${req.id}">🗑️</button>
+          <button class="btn-filter-out" data-id="${req.id}" title="Add exclude rule for this request">🚫 Filter Out</button>
+          <button class="btn-star" data-id="${req.id}" title="Star">${req.starred ? '★' : '☆'}</button>
+          <button class="btn-replay" data-id="${req.id}" title="Replay as-is">▶ Replay</button>
+          <button class="btn-edit-replay" data-id="${req.id}" title="Edit then replay">✏️ Edit</button>
+          <button class="btn-delete" data-id="${req.id}" title="Delete">🗑️</button>
         </div>
         <div class="req-detail">
           <div class="detail-section">
@@ -182,25 +194,36 @@ function renderRequests() {
           ${req.response ? `
           <div class="detail-section">
             <h4>Response (${req.response.status} ${req.response.statusText})</h4>
-            <pre>${escHtml(typeof req.response.body === 'object' ? JSON.stringify(req.response.body, null, 2) : String(req.response.body ?? ''))}</pre>
+            <pre>${escHtml(typeof req.response.body === 'object'
+              ? JSON.stringify(req.response.body, null, 2)
+              : String(req.response.body ?? ''))}</pre>
           </div>` : ''}
         </div>
       </div>`;
   }).join('');
 
-  // Bind events
+  // ── Bind events ──
   requestList.querySelectorAll('.request-item').forEach(el => {
     el.addEventListener('click', (e) => {
-      const target = e.target as HTMLElement;
-      if (target.closest('button')) return; // Don't toggle on button clicks
+      if ((e.target as HTMLElement).closest('button')) return;
       const id = el.getAttribute('data-id')!;
       selectedRequestId = selectedRequestId === id ? null : id;
       renderRequests();
     });
   });
 
+  requestList.querySelectorAll('.btn-filter-out').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = (btn as HTMLElement).getAttribute('data-id')!;
+      const req = requests.find(r => r.id === id);
+      if (req) showFilterOutModal(req);
+    });
+  });
+
   requestList.querySelectorAll('.btn-star').forEach(btn => {
     btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
       const id = (btn as HTMLElement).getAttribute('data-id')!;
       await chrome.runtime.sendMessage({ type: 'STAR_REQUEST', payload: { id } });
       const req = requests.find(r => r.id === id);
@@ -210,7 +233,8 @@ function renderRequests() {
   });
 
   requestList.querySelectorAll('.btn-delete').forEach(btn => {
-    btn.addEventListener('click', async () => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
       const id = (btn as HTMLElement).getAttribute('data-id')!;
       await chrome.runtime.sendMessage({ type: 'DELETE_REQUEST', payload: { id } });
       requests = requests.filter(r => r.id !== id);
@@ -219,47 +243,175 @@ function renderRequests() {
   });
 
   requestList.querySelectorAll('.btn-replay').forEach(btn => {
-    btn.addEventListener('click', async () => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
       const id = (btn as HTMLElement).getAttribute('data-id')!;
-      await chrome.runtime.sendMessage({ 
-        type: 'REPLAY_REQUEST', 
-        payload: { sourceId: id, overrides: {} } 
-      });
-      // Switch to replay tab
+      await chrome.runtime.sendMessage({ type: 'REPLAY_REQUEST', payload: { sourceId: id, overrides: {} } });
       showReplayForRequest(id);
     });
   });
 
   requestList.querySelectorAll('.btn-edit-replay').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const id = (btn as HTMLElement).getAttribute('data-id')!;
-      showReplayEditor(id);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      showReplayEditor((btn as HTMLElement).getAttribute('data-id')!);
     });
   });
 }
 
-// ─── Replay Editor ──────────────────────────────────────────
+// ─── Filter Out Modal ─────────────────────────────────────────
+function showFilterOutModal(req: CapturedRequest) {
+  const { suggestedRule, suggestions } = buildExcludeRule(req);
+  const path = req.path || new URL(req.url).pathname;
 
+  const modal = showModal(`
+    <div class="modal-header">
+      <h3>🚫 Add Exclude Rule</h3>
+      <button class="modal-close" id="modal-close">✕</button>
+    </div>
+    <p class="modal-desc">This will <strong>hide</strong> requests matching the rule below. Choose a pattern:</p>
+
+    <div class="suggestion-list" id="suggestion-list">
+      ${suggestions.map((s, i) => `
+        <label class="suggestion-item ${i === 0 ? 'selected' : ''}" data-index="${i}">
+          <input type="radio" name="suggestion" value="${i}" ${i === 0 ? 'checked' : ''}>
+          <span class="suggestion-label">${escHtml(s.label)}</span>
+          <span class="suggestion-tag">${s.matchType}</span>
+        </label>
+      `).join('')}
+    </div>
+
+    <div class="modal-field-group">
+      <label class="modal-label">Rule Name</label>
+      <input id="rule-name" type="text" class="modal-input" value="${escHtml(suggestedRule.name ?? `Skip ${path}`)}">
+    </div>
+    <div class="modal-field-group">
+      <label class="modal-label">Field</label>
+      <select id="rule-field" class="modal-select">
+        ${['url','method','body','contentType','header'].map(f =>
+          `<option value="${f}" ${suggestedRule.field === f ? 'selected' : ''}>${f}</option>`
+        ).join('')}
+      </select>
+      <select id="rule-match" class="modal-select">
+        ${['contains','startsWith','exact','regex'].map(m =>
+          `<option value="${m}" ${suggestedRule.matchType === m ? 'selected' : ''}>${m}</option>`
+        ).join('')}
+      </select>
+    </div>
+    <div class="modal-field-group">
+      <label class="modal-label">Value</label>
+      <input id="rule-value" type="text" class="modal-input mono" value="${escHtml(suggestedRule.value ?? '')}">
+    </div>
+
+    <div class="modal-preview" id="modal-preview">
+      Will exclude: <code>${escHtml(suggestedRule.value ?? '')}</code>
+    </div>
+
+    <div class="modal-actions">
+      <button id="modal-confirm" class="btn-sm btn-danger" style="padding:8px 20px;">🚫 Add Exclude Rule</button>
+      <button id="modal-cancel" class="btn-sm">Cancel</button>
+    </div>
+  `);
+
+  // Suggestion click → update fields
+  modal.querySelectorAll('.suggestion-item').forEach(item => {
+    item.addEventListener('click', () => {
+      modal.querySelectorAll('.suggestion-item').forEach(s => s.classList.remove('selected'));
+      item.classList.add('selected');
+      const idx = parseInt(item.getAttribute('data-index')!);
+      const s = suggestions[idx];
+      (modal.querySelector('#rule-field') as HTMLSelectElement).value = s.field;
+      (modal.querySelector('#rule-match') as HTMLSelectElement).value = s.matchType;
+      (modal.querySelector('#rule-value') as HTMLInputElement).value = s.value;
+      updatePreview();
+    });
+  });
+
+  const updatePreview = () => {
+    const val = (modal.querySelector('#rule-value') as HTMLInputElement).value;
+    const field = (modal.querySelector('#rule-field') as HTMLSelectElement).value;
+    const match = (modal.querySelector('#rule-match') as HTMLSelectElement).value;
+    (modal.querySelector('#modal-preview')!).innerHTML =
+      `Will exclude requests where <strong>${field}</strong> <em>${match}</em> <code>${escHtml(val)}</code>`;
+  };
+
+  modal.querySelector('#rule-value')!.addEventListener('input', updatePreview);
+  modal.querySelector('#rule-field')!.addEventListener('change', updatePreview);
+  modal.querySelector('#rule-match')!.addEventListener('change', updatePreview);
+
+  modal.querySelector('#modal-close')!.addEventListener('click', closeModal);
+  modal.querySelector('#modal-cancel')!.addEventListener('click', closeModal);
+
+  modal.querySelector('#modal-confirm')!.addEventListener('click', async () => {
+    const name    = (modal.querySelector('#rule-name')  as HTMLInputElement).value  || `Skip ${path}`;
+    const field   = (modal.querySelector('#rule-field') as HTMLSelectElement).value as FilterRule['field'];
+    const matchType = (modal.querySelector('#rule-match') as HTMLSelectElement).value as FilterRule['matchType'];
+    const value   = (modal.querySelector('#rule-value') as HTMLInputElement).value;
+
+    if (!value.trim()) {
+      alert('Value cannot be empty.');
+      return;
+    }
+
+    const newRule: FilterRule = {
+      id: generateId(),
+      enabled: true,
+      name,
+      action: 'exclude',
+      field,
+      matchType,
+      value,
+    };
+
+    const resp = await chrome.runtime.sendMessage({
+      type: 'ADD_EXCLUDE_RULE',
+      payload: { rule: newRule },
+    });
+
+    filters = resp.filters;
+    closeModal();
+
+    // Refresh request list (re-evaluated by background)
+    const rResp = await chrome.runtime.sendMessage({ type: 'GET_REQUESTS', payload: { filter: filterView.value } });
+    requests = rResp.requests || [];
+    renderRequests();
+    renderFilters();
+
+    // Toast feedback
+    showToast(`🚫 Rule added: "${name}"`);
+  });
+}
+
+// ─── Toast ────────────────────────────────────────────────────
+function showToast(msg: string) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = msg;
+  document.body.appendChild(el);
+  setTimeout(() => el.classList.add('show'), 10);
+  setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 300); }, 2500);
+}
+
+// ─── Replay Editor ────────────────────────────────────────────
 function showReplayEditor(requestId: string) {
   const req = requests.find(r => r.id === requestId);
   if (!req) return;
 
-  // Switch to replay tab
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.tab-content').forEach(tc => tc.classList.remove('active'));
   document.querySelector('[data-tab="replay"]')!.classList.add('active');
   document.getElementById('tab-replay')!.classList.add('active');
 
-  const bodyStr = typeof req.body === 'object' ? JSON.stringify(req.body, null, 2) : (req.body ?? '');
+  const bodyStr    = typeof req.body === 'object' ? JSON.stringify(req.body, null, 2) : (req.body ?? '');
   const headersStr = JSON.stringify(req.headers, null, 2);
 
   replayEditor.innerHTML = `
-    <h3 style="font-size: 13px; margin-bottom: 8px;">Edit & Replay</h3>
+    <h3 style="font-size:13px;margin-bottom:8px;">Edit & Replay</h3>
     <div class="detail-section">
       <h4>Method & URL</h4>
-      <div style="display: flex; gap: 8px; margin-bottom: 8px;">
-        <select id="replay-method" style="width: 80px;">
-          ${['GET','POST','PUT','PATCH','DELETE'].map(m => 
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
+        <select id="replay-method" style="width:80px;">
+          ${['GET','POST','PUT','PATCH','DELETE'].map(m =>
             `<option ${m === req.method ? 'selected' : ''}>${m}</option>`
           ).join('')}
         </select>
@@ -274,39 +426,39 @@ function showReplayEditor(requestId: string) {
       <h4>Body (JSON)</h4>
       <textarea id="replay-body" rows="8">${escHtml(bodyStr)}</textarea>
     </div>
-    <div style="display: flex; gap: 8px; margin-top: 8px;">
-      <button id="btn-send-replay" class="btn-sm btn-primary" style="padding: 8px 20px;">▶ Send Edited Request</button>
+    <div style="display:flex;gap:8px;margin-top:8px;">
+      <button id="btn-send-replay" class="btn-sm btn-primary" style="padding:8px 20px;">▶ Send Edited Request</button>
       <button id="btn-cancel-replay" class="btn-sm">Cancel</button>
     </div>
-    <div class="detail-section" style="margin-top: 12px;">
+    <div class="detail-section" style="margin-top:12px;">
       <h4>Original Response (reference)</h4>
-      <pre style="max-height: 150px;">${req.response ? escHtml(typeof req.response.body === 'object' ? JSON.stringify(req.response.body, null, 2) : String(req.response.body ?? '')) : 'N/A'}</pre>
+      <pre style="max-height:150px;">${req.response
+        ? escHtml(typeof req.response.body === 'object'
+            ? JSON.stringify(req.response.body, null, 2)
+            : String(req.response.body ?? ''))
+        : 'N/A'}</pre>
     </div>`;
 
   document.getElementById('btn-send-replay')!.addEventListener('click', async () => {
-    const url = (document.getElementById('replay-url') as HTMLInputElement).value;
+    const url    = (document.getElementById('replay-url') as HTMLInputElement).value;
     const method = (document.getElementById('replay-method') as HTMLSelectElement).value;
-    let headers: Record<string, string> = {};
+    let headers: Record<string,string> = {};
     let body: any = null;
+    try { headers = JSON.parse((document.getElementById('replay-headers') as HTMLTextAreaElement).value); } catch {}
     try {
-      headers = JSON.parse((document.getElementById('replay-headers') as HTMLTextAreaElement).value);
-    } catch { /* keep original */ }
-    try {
-      const bodyText = (document.getElementById('replay-body') as HTMLTextAreaElement).value;
-      body = bodyText ? JSON.parse(bodyText) : null;
+      const t = (document.getElementById('replay-body') as HTMLTextAreaElement).value;
+      body = t ? JSON.parse(t) : null;
     } catch {
       body = (document.getElementById('replay-body') as HTMLTextAreaElement).value;
     }
-
     await chrome.runtime.sendMessage({
       type: 'EDIT_AND_REPLAY',
-      payload: { sourceId: requestId, overrides: { url, method, headers, body } }
+      payload: { sourceId: requestId, overrides: { url, method, headers, body } },
     });
   });
 
   document.getElementById('btn-cancel-replay')!.addEventListener('click', () => {
-    replayEditor.innerHTML = '<p class="muted">Select a captured request to edit & replay.</p>';
-    // Switch back to requests tab
+    replayEditor.innerHTML = '<p class="muted">Select a captured request to edit &amp; replay.</p>';
     document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
     document.querySelectorAll('.tab-content').forEach(tc => tc.classList.remove('active'));
     document.querySelector('[data-tab="requests"]')!.classList.add('active');
@@ -314,116 +466,95 @@ function showReplayEditor(requestId: string) {
   });
 }
 
-function showReplayForRequest(requestId: string) {
+function showReplayForRequest(_id: string) {
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.tab-content').forEach(tc => tc.classList.remove('active'));
   document.querySelector('[data-tab="replay"]')!.classList.add('active');
   document.getElementById('tab-replay')!.classList.add('active');
-  replayEditor.innerHTML = `<p class="muted">Replay sent for request. Waiting for response...</p>`;
+  replayEditor.innerHTML = `<p class="muted">Replay sent. Waiting for response...</p>`;
 }
 
 function renderReplayResult(result: ReplayResult) {
   const el = document.createElement('div');
   el.className = `replay-result-item ${result.success ? 'success' : 'error'}`;
-  const bodyStr = result.response?.body 
+  const bodyStr = result.response?.body
     ? (typeof result.response.body === 'object' ? JSON.stringify(result.response.body, null, 2) : String(result.response.body))
     : (result.error ?? 'No response');
   el.innerHTML = `
-    <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-      <span style="font-weight: 600;">${result.success ? '✅' : '❌'} ${result.response?.status ?? 'Error'} ${result.response?.statusText ?? ''}</span>
+    <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+      <span style="font-weight:600;">${result.success ? '✅' : '❌'} ${result.response?.status ?? 'Error'} ${result.response?.statusText ?? ''}</span>
       <span class="req-time">${result.response?.duration ?? 0}ms</span>
     </div>
-    <pre style="font-size: 10px; max-height: 200px; overflow-y: auto;">${escHtml(bodyStr)}</pre>
-  `;
+    <pre style="font-size:10px;max-height:200px;overflow-y:auto;">${escHtml(bodyStr)}</pre>`;
   replayResults.prepend(el);
 }
 
-// ─── Filters ────────────────────────────────────────────────
-
+// ─── Filters Tab ──────────────────────────────────────────────
 function renderFilters() {
   if (filters.length === 0) {
-    filterList.innerHTML = '<p class="muted">No filter rules. Click "+ Add Rule" to create one.</p>';
+    filterListEl.innerHTML = '<p class="muted">No filter rules. Click "+ Add Rule" to create one.</p>';
     return;
   }
 
-  filterList.innerHTML = filters.map(rule => `
-    <div class="filter-item ${rule.enabled ? '' : 'disabled'}" data-id="${rule.id}">
+  filterListEl.innerHTML = filters.map(rule => `
+    <div class="filter-item ${rule.enabled ? '' : 'disabled'} filter-action-${rule.action}" data-id="${rule.id}">
       <div class="filter-row">
         <input type="checkbox" class="filter-toggle" data-id="${rule.id}" ${rule.enabled ? 'checked' : ''}>
-        <input type="text" class="filter-name" data-id="${rule.id}" value="${escHtml(rule.name)}" placeholder="Rule name" style="flex: 2;">
-        <button class="btn-sm btn-danger filter-delete" data-id="${rule.id}" style="padding: 2px 6px;">✕</button>
+        <span class="filter-action-badge ${rule.action}">${rule.action === 'include' ? '✅ include' : '🚫 exclude'}</span>
+        <input type="text" class="filter-name" data-id="${rule.id}" value="${escHtml(rule.name)}" placeholder="Rule name" style="flex:2;">
+        <button class="btn-sm btn-danger filter-delete" data-id="${rule.id}" style="padding:2px 6px;">✕</button>
       </div>
-      <div class="filter-row" style="margin-top: 6px;">
+      <div class="filter-row" style="margin-top:6px;">
+        <label>Action</label>
+        <select class="filter-action-sel" data-id="${rule.id}">
+          <option value="include" ${rule.action === 'include' ? 'selected' : ''}>include (show if match)</option>
+          <option value="exclude" ${rule.action === 'exclude' ? 'selected' : ''}>exclude (hide if match)</option>
+        </select>
+      </div>
+      <div class="filter-row" style="margin-top:6px;">
         <label>Field</label>
         <select class="filter-field" data-id="${rule.id}">
-          ${['url','method','body','contentType','header'].map(f => 
+          ${['url','method','body','contentType','header'].map(f =>
             `<option value="${f}" ${rule.field === f ? 'selected' : ''}>${f}</option>`
           ).join('')}
         </select>
         <label>Match</label>
         <select class="filter-match" data-id="${rule.id}">
-          ${['contains','exact','startsWith','regex'].map(m => 
+          ${['contains','exact','startsWith','regex'].map(m =>
             `<option value="${m}" ${rule.matchType === m ? 'selected' : ''}>${m}</option>`
           ).join('')}
         </select>
       </div>
-      <div class="filter-row" style="margin-top: 6px;">
+      <div class="filter-row" style="margin-top:6px;">
         <label>Value</label>
-        <input type="text" class="filter-value" data-id="${rule.id}" value="${escHtml(rule.value)}" placeholder="Match value or regex" style="flex: 1;">
+        <input type="text" class="filter-value" data-id="${rule.id}" value="${escHtml(rule.value)}" placeholder="Match value or regex" style="flex:1;">
       </div>
     </div>
   `).join('');
 
-  // Bind events
-  filterList.querySelectorAll('.filter-toggle').forEach(el => {
-    el.addEventListener('change', () => {
-      const id = (el as HTMLElement).getAttribute('data-id')!;
-      const rule = filters.find(r => r.id === id);
-      if (rule) rule.enabled = (el as HTMLInputElement).checked;
-      saveFilters();
+  // ── Bind filter events ──
+  const bind = (sel: string, prop: keyof FilterRule, getValue: (el: Element) => any) => {
+    filterListEl.querySelectorAll(sel).forEach(el => {
+      el.addEventListener('change', () => {
+        const id = (el as HTMLElement).getAttribute('data-id')!;
+        const rule = filters.find(r => r.id === id);
+        if (rule) (rule as any)[prop] = getValue(el);
+        saveFilters();
+        if (prop === 'action') renderFilters(); // re-render to update badge
+      });
     });
-  });
+  };
 
-  filterList.querySelectorAll('.filter-name').forEach(el => {
-    el.addEventListener('change', () => {
-      const id = (el as HTMLElement).getAttribute('data-id')!;
-      const rule = filters.find(r => r.id === id);
-      if (rule) rule.name = (el as HTMLInputElement).value;
-      saveFilters();
-    });
-  });
+  bind('.filter-toggle',    'enabled',   el => (el as HTMLInputElement).checked);
+  bind('.filter-name',      'name',      el => (el as HTMLInputElement).value);
+  bind('.filter-field',     'field',     el => (el as HTMLSelectElement).value);
+  bind('.filter-match',     'matchType', el => (el as HTMLSelectElement).value);
+  bind('.filter-value',     'value',     el => (el as HTMLInputElement).value);
+  bind('.filter-action-sel','action',    el => (el as HTMLSelectElement).value);
 
-  filterList.querySelectorAll('.filter-field').forEach(el => {
-    el.addEventListener('change', () => {
-      const id = (el as HTMLElement).getAttribute('data-id')!;
-      const rule = filters.find(r => r.id === id);
-      if (rule) rule.field = (el as HTMLSelectElement).value as any;
-      saveFilters();
-    });
-  });
-
-  filterList.querySelectorAll('.filter-match').forEach(el => {
-    el.addEventListener('change', () => {
-      const id = (el as HTMLElement).getAttribute('data-id')!;
-      const rule = filters.find(r => r.id === id);
-      if (rule) rule.matchType = (el as HTMLSelectElement).value as any;
-      saveFilters();
-    });
-  });
-
-  filterList.querySelectorAll('.filter-value').forEach(el => {
-    el.addEventListener('change', () => {
-      const id = (el as HTMLElement).getAttribute('data-id')!;
-      const rule = filters.find(r => r.id === id);
-      if (rule) rule.value = (el as HTMLInputElement).value;
-      saveFilters();
-    });
-  });
-
-  filterList.querySelectorAll('.filter-delete').forEach(el => {
+  filterListEl.querySelectorAll('.filter-delete').forEach(el => {
     el.addEventListener('click', () => {
-      const id = (el as HTMLElement).getAttribute('data-id')!;
-      filters = filters.filter(r => r.id !== id);
+      filters = filters.filter(r => r.id !== (el as HTMLElement).getAttribute('data-id')!);
       saveFilters();
       renderFilters();
     });
@@ -435,6 +566,7 @@ btnAddRule.addEventListener('click', () => {
     id: generateId(),
     enabled: true,
     name: 'New Rule',
+    action: 'include',
     field: 'url',
     matchType: 'contains',
     value: '',
@@ -445,7 +577,7 @@ btnAddRule.addEventListener('click', () => {
 
 btnResetFilters.addEventListener('click', () => {
   if (confirm('Reset filters to defaults?')) {
-    filters = [...DEFAULT_FILTER_RULES];
+    filters = DEFAULT_FILTER_RULES.map(r => ({ ...r }));
     saveFilters();
     renderFilters();
   }
@@ -455,20 +587,19 @@ async function saveFilters() {
   await chrome.runtime.sendMessage({ type: 'SAVE_FILTERS', payload: { filters } });
 }
 
-// ─── Helpers ────────────────────────────────────────────────
-
+// ─── Helpers ──────────────────────────────────────────────────
 function escHtml(s: string): string {
-  const div = document.createElement('div');
-  div.textContent = s;
-  return div.innerHTML;
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
 }
 
 function truncateUrl(url: string): string {
   try {
     const u = new URL(url);
-    const path = u.pathname + u.search;
-    return path.length > 60 ? path.slice(0, 57) + '...' : path;
+    const p = u.pathname + u.search;
+    return p.length > 55 ? p.slice(0, 52) + '...' : p;
   } catch {
-    return url.length > 60 ? url.slice(0, 57) + '...' : url;
+    return url.length > 55 ? url.slice(0, 52) + '...' : url;
   }
 }

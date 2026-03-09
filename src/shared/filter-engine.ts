@@ -1,35 +1,9 @@
-import { FilterRule, FilterProfile, CapturedRequest } from './types';
+import { FilterRule, CapturedRequest } from './types';
 
 /**
- * Evaluate a single filter rule against a captured request.
- * Returns true if the request MATCHES the rule.
+ * Test a single rule's value against a target string.
  */
-export function matchRule(rule: FilterRule, req: CapturedRequest): boolean {
-  if (!rule.enabled) return false;
-
-  let target = '';
-  switch (rule.field) {
-    case 'url':
-      target = req.url;
-      break;
-    case 'method':
-      target = req.method;
-      break;
-    case 'body':
-      target = typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? '');
-      break;
-    case 'contentType':
-      target = req.contentType;
-      break;
-    case 'header':
-      if (rule.headerKey) {
-        target = req.headers[rule.headerKey] ?? req.headers[rule.headerKey.toLowerCase()] ?? '';
-      } else {
-        target = JSON.stringify(req.headers);
-      }
-      break;
-  }
-
+function testMatch(rule: FilterRule, target: string): boolean {
   switch (rule.matchType) {
     case 'contains':
       return target.toLowerCase().includes(rule.value.toLowerCase());
@@ -38,37 +12,66 @@ export function matchRule(rule: FilterRule, req: CapturedRequest): boolean {
     case 'startsWith':
       return target.toLowerCase().startsWith(rule.value.toLowerCase());
     case 'regex':
-      try {
-        return new RegExp(rule.value, 'i').test(target);
-      } catch {
-        return false;
-      }
+      try { return new RegExp(rule.value, 'i').test(target); }
+      catch { return false; }
   }
 }
 
 /**
- * Apply a filter profile to a request.
- * A request passes if ALL enabled positive rules match
- * and NO enabled negative rules (name starts with "Skip") match.
+ * Get the target string for a rule field from a request.
  */
-export function applyFilters(rules: FilterRule[], req: CapturedRequest): { matched: boolean; matchedRule?: string } {
-  const positiveRules = rules.filter(r => r.enabled && !r.name.toLowerCase().startsWith('skip'));
-  const negativeRules = rules.filter(r => r.enabled && r.name.toLowerCase().startsWith('skip'));
+function getTarget(rule: FilterRule, req: CapturedRequest): string {
+  switch (rule.field) {
+    case 'url':         return req.url;
+    case 'method':      return req.method;
+    case 'body':        return typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? '');
+    case 'contentType': return req.contentType;
+    case 'header':
+      if (rule.headerKey) {
+        return req.headers[rule.headerKey] ?? req.headers[rule.headerKey.toLowerCase()] ?? '';
+      }
+      return JSON.stringify(req.headers);
+  }
+}
 
-  // If any negative rule matches → reject
-  for (const rule of negativeRules) {
+/**
+ * Evaluate a single rule against a request.
+ * Returns true if the rule MATCHES (regardless of include/exclude action).
+ */
+export function matchRule(rule: FilterRule, req: CapturedRequest): boolean {
+  if (!rule.enabled) return false;
+  return testMatch(rule, getTarget(rule, req));
+}
+
+/**
+ * Apply all filter rules to determine if a request should be shown.
+ *
+ * Logic:
+ * - EXCLUDE rules run first — if any exclude rule matches → hidden (matched=false)
+ * - INCLUDE rules — at least one must match (OR logic) → shown (matched=true)
+ * - If there are no include rules → everything not excluded is shown
+ */
+export function applyFilters(
+  rules: FilterRule[],
+  req: CapturedRequest
+): { matched: boolean; matchedRule?: string } {
+  const includeRules = rules.filter(r => r.enabled && r.action === 'include');
+  const excludeRules = rules.filter(r => r.enabled && r.action === 'exclude');
+
+  // Step 1: Check exclude rules — any match → hide
+  for (const rule of excludeRules) {
     if (matchRule(rule, req)) {
-      return { matched: false, matchedRule: `excluded by: ${rule.name}` };
+      return { matched: false, matchedRule: `excluded: ${rule.name}` };
     }
   }
 
-  // If no positive rules → accept everything not excluded
-  if (positiveRules.length === 0) {
+  // Step 2: Check include rules — at least one must match
+  if (includeRules.length === 0) {
+    // No include rules = show everything not excluded
     return { matched: true };
   }
 
-  // ALL positive rules must match
-  for (const rule of positiveRules) {
+  for (const rule of includeRules) {
     if (matchRule(rule, req)) {
       return { matched: true, matchedRule: rule.name };
     }
@@ -78,7 +81,57 @@ export function applyFilters(rules: FilterRule[], req: CapturedRequest): { match
 }
 
 /**
- * Quick check: does this URL belong to a known analytics/tracking service?
+ * Build an exclude rule from a captured request (for the "Filter Out" button).
+ * Automatically picks the most useful field/value to exclude by.
+ */
+export function buildExcludeRule(req: CapturedRequest): {
+  suggestedRule: Partial<import('./types').FilterRule>;
+  suggestions: Array<{ label: string; field: import('./types').FilterRule['field']; matchType: import('./types').FilterRule['matchType']; value: string }>;
+} {
+  const path = req.path || new URL(req.url).pathname;
+  const suggestions = [];
+
+  // Suggestion 1: URL path starts with
+  const pathStart = path.replace(/\/[^/]*$/, '') || path; // strip last segment for broader match
+  suggestions.push({
+    label: `URL starts with "${pathStart}"`,
+    field: 'url' as const,
+    matchType: 'startsWith' as const,
+    value: pathStart,
+  });
+
+  // Suggestion 2: Exact path
+  suggestions.push({
+    label: `URL path = "${path}"`,
+    field: 'url' as const,
+    matchType: 'contains' as const,
+    value: path,
+  });
+
+  // Suggestion 3: Domain-level exclude
+  suggestions.push({
+    label: `Domain "${req.domain}"`,
+    field: 'url' as const,
+    matchType: 'contains' as const,
+    value: req.domain,
+  });
+
+  const best = suggestions[0];
+  return {
+    suggestedRule: {
+      action: 'exclude',
+      field: best.field,
+      matchType: best.matchType,
+      value: best.value,
+      name: `Skip ${path}`,
+      enabled: true,
+    },
+    suggestions,
+  };
+}
+
+/**
+ * Quick check: known analytics/tracking hosts.
  */
 const TRACKING_PATTERNS = /google-analytics|analytics\.google|doubleclick|facebook\.com\/tr|hotjar|segment\.(io|com)|mixpanel|amplitude|sentry\.io|bugsnag|datadog|newrelic|clarity\.ms/i;
 

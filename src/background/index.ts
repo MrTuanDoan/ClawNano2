@@ -202,6 +202,24 @@ chrome.runtime.onMessage.addListener((msg: ExtMessage, sender, sendResponse) => 
       return true;
     }
 
+    case 'ADD_EXCLUDE_RULE': {
+      // Quick-add a new exclude rule from the "Filter Out" button
+      const newRule = msg.payload.rule as import('../shared/types').FilterRule;
+      filterRules.push(newRule);
+      saveFilters();
+      // Re-evaluate all requests
+      for (const req of requests) {
+        const result = applyFilters(filterRules, req);
+        req.matched = result.matched;
+        req.matchedRule = result.matchedRule;
+      }
+      saveRequests();
+      // Notify sidepanel to refresh
+      chrome.runtime.sendMessage({ type: 'FILTERS_UPDATED', payload: { filters: filterRules } }).catch(() => {});
+      sendResponse({ success: true, filters: filterRules });
+      return true;
+    }
+
     case 'EDIT_AND_REPLAY':
     case 'REPLAY_REQUEST': {
       const replay = msg.payload;
