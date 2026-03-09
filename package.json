@@ -1,0 +1,17 @@
+{
+  "name": "clawnano2",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chrome extension — Request Interceptor & Replay for AI workflows",
+  "scripts": {
+    "dev": "vite build --watch",
+    "build": "vite build",
+    "clean": "rimraf dist"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0",
+    "typescript": "^5.8.0",
+    "rimraf": "^6.0.0",
+    "@types/chrome": "^0.0.300"
+  }
+}
